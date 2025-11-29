@@ -48,12 +48,13 @@ async function fetchCMC(endpoint, apiKey, params = {}) {
 // -------------------------
 // POST /save-api-key
 // Body: { userId: "user123", apiKey: "CMC_KEY" }
+// -------------------------
 app.post("/save-api-key", async(req, res) => {
     const { userId, apiKey } = req.body;
     if (!userId || !apiKey) return res.status(400).json({ error: "Missing userId or apiKey" });
 
     try {
-        await db.collection("users").doc(userId).set({ cmc_api_key: apiKey });
+        await db.collection("users").doc(userId).set({ cmc_api_key: apiKey }, { merge: true });
         res.json({ message: "API key saved successfully" });
     } catch (err) {
         console.error(err);
@@ -61,7 +62,36 @@ app.post("/save-api-key", async(req, res) => {
     }
 });
 
+// -------------------------
+// GET /check-api-key/:userId
+// Check if user has API key configured
+// -------------------------
+app.get("/check-api-key/:userId", async(req, res) => {
+    const { userId } = req.params;
+    if (!userId) return res.status(400).json({ error: "Missing userId" });
+
+    try {
+        const doc = await db.collection("users").doc(userId).get();
+        if (!doc.exists) {
+            return res.json({ exists: false, message: "API key not configured" });
+        }
+
+        const data = doc.data();
+        const hasApiKey = data && data.cmc_api_key && data.cmc_api_key.trim() !== "";
+
+        res.json({
+            exists: hasApiKey,
+            message: hasApiKey ? "API key is configured" : "API key not configured"
+        });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Failed to check API key", exists: false });
+    }
+});
+
+// -------------------------
 // GET /get-api-key/:userId
+// -------------------------
 app.get("/get-api-key/:userId", async(req, res) => {
     const { userId } = req.params;
     try {
@@ -96,9 +126,10 @@ async function getUserApiKey(req, res, next) {
 // GET /top-cryptos/:userId
 // -------------------------
 app.get("/top-cryptos/:userId", getUserApiKey, async(req, res) => {
+    const limit = req.query.limit || "10";
     const data = await fetchCMC("/cryptocurrency/listings/latest", req.apiKey, {
         start: "1",
-        limit: "10",
+        limit: limit,
         convert: "USD",
     });
     if (data.error) return res.status(500).json(data);
@@ -228,8 +259,9 @@ app.get("/", (req, res) => {
         message: "Crypto API Server is running!",
         endpoints: {
             "POST /save-api-key": "Save user API key",
+            "GET /check-api-key/:userId": "Check if user has API key",
             "GET /get-api-key/:userId": "Get user API key",
-            "GET /top-cryptos/:userId": "Top 10 cryptocurrencies",
+            "GET /top-cryptos/:userId": "Top cryptocurrencies (default 10, use ?limit=20 for more)",
             "GET /crypto-quote/:userId?symbol=BTC,ETH": "Quotes",
             "GET /crypto-info/:userId?symbol=BTC,ETH": "Info",
             "GET /crypto-map/:userId": "Crypto map",
